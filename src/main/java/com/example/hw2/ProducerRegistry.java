@@ -1,17 +1,17 @@
-package com.example.registry;
+package com.example.hw2;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.curator.framework.CuratorFramework;
+import org.apache.zookeeper.KeeperException;
 import org.apache.zookeeper.CreateMode;
 
 import java.io.Closeable;
-import java.nio.charset.StandardCharsets;
 
 public final class ProducerRegistry implements Closeable {
     private final CuratorFramework client;
     private final String basePath;
     private final ObjectMapper mapper;
-    private volatile String registeredPath;
+    private String registeredPath;
 
     public ProducerRegistry(CuratorFramework client, String basePath) {
         this.client = client;
@@ -19,24 +19,25 @@ public final class ProducerRegistry implements Closeable {
         this.mapper = new ObjectMapper();
     }
 
-    public void start(ServiceInstance instance) {
-        try {
-            String servicePath = basePath + "/" + instance.serviceName() + "/instances";
-            client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(servicePath);
-        } catch (Exception ignored) {
-        }
+    public void register(ServiceInstance instance) {
+        String servicePath = basePath + "/" + instance.getServiceName() + "/instances";
+        String nodePath = servicePath + "/" + instance.getId();
 
         try {
-            String nodePath = basePath + "/" + instance.serviceName() + "/instances/" + instance.id();
+            ensureServicePath(servicePath);
             byte[] payload = mapper.writeValueAsBytes(instance);
-            if (client.checkExists().forPath(nodePath) != null) {
-                client.delete().forPath(nodePath);
-            }
             registeredPath = client.create()
                     .withMode(CreateMode.EPHEMERAL)
                     .forPath(nodePath, payload);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to register producer", e);
+            throw new RuntimeException("Failed to register producer in ZooKeeper", e);
+        }
+    }
+
+    private void ensureServicePath(String servicePath) throws Exception {
+        try {
+            client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(servicePath);
+        } catch (KeeperException.NodeExistsException ignored) {
         }
     }
 
@@ -50,8 +51,10 @@ public final class ProducerRegistry implements Closeable {
         }
     }
 
-    private static String normalizeBasePath(String p) {
-        if (p == null || p.isBlank()) return "/services";
-        return p.startsWith("/") ? p : "/" + p;
+    private static String normalizeBasePath(String path) {
+        if (path == null || path.isBlank()) {
+            return "/services";
+        }
+        return path.startsWith("/") ? path : "/" + path;
     }
 }
