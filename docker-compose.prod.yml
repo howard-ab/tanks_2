@@ -1,0 +1,63 @@
+services:
+  zookeeper:
+    image: zookeeper:3.9
+    restart: unless-stopped
+    ports:
+      - "2181:2181"
+
+  service1:
+    image: currency-rate-services:${APP_VERSION:-1.0.0}
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      APP_ROLE: provider
+      HTTP_PORT: 8080
+      MANAGEMENT_PORT: 18080
+      SERVICE_LABEL: service1
+      SERVICE_HOST: host.docker.internal
+      ZK_CONNECT_STRING: ${ZK_CONNECT_STRING:-zookeeper:2181}
+      ZK_BASE_PATH: ${ZK_BASE_PATH:-/services}
+      SHUTDOWN_TIMEOUT_SECONDS: ${SHUTDOWN_TIMEOUT_SECONDS:-15}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8080:8080"
+      - "18080:18080"
+
+  service2:
+    image: currency-rate-services:${APP_VERSION:-1.0.0}
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      APP_ROLE: provider
+      HTTP_PORT: 8081
+      MANAGEMENT_PORT: 18081
+      SERVICE_LABEL: service2
+      SERVICE_HOST: host.docker.internal
+      ZK_CONNECT_STRING: ${ZK_CONNECT_STRING:-zookeeper:2181}
+      ZK_BASE_PATH: ${ZK_BASE_PATH:-/services}
+      SHUTDOWN_TIMEOUT_SECONDS: ${SHUTDOWN_TIMEOUT_SECONDS:-15}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8081:8081"
+      - "18081:18081"
+
+  client:
+    image: currency-rate-services:${APP_VERSION:-1.0.0}
+    restart: unless-stopped
+    depends_on:
+      - service1
+      - service2
+    environment:
+      APP_ROLE: client
+      MANAGEMENT_PORT: 18082
+      SERVICE_LABEL: client
+      ZK_CONNECT_STRING: ${ZK_CONNECT_STRING:-zookeeper:2181}
+      ZK_BASE_PATH: ${ZK_BASE_PATH:-/services}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-5}
+      SHUTDOWN_TIMEOUT_SECONDS: ${SHUTDOWN_TIMEOUT_SECONDS:-15}
+    ports:
+      - "18082:18082"

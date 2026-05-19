@@ -9,6 +9,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class RatePrinterApplication {
     private static final Logger log = LoggerFactory.getLogger(RatePrinterApplication.class);
@@ -19,34 +21,41 @@ public final class RatePrinterApplication {
     }
 
     public static void main(String[] args) throws Exception {
-        String zkConnectString = args.length > 0 ? args[0] : "localhost:2181";
-        String basePath = args.length > 1 ? args[1] : "/services";
-        int actuatorPort = args.length > 2 ? Integer.parseInt(args[2]) : 18082;
-        String serviceLabel = args.length > 3 ? args[3] : "client";
+        AppConfig config = AppConfig.client(args);
+        AtomicBoolean running = new AtomicBoolean(true);
 
-        ConfigurableApplicationContext actuator = ObservabilityApplication.start(serviceLabel, actuatorPort);
+        ConfigurableApplicationContext actuator = ObservabilityApplication.start(config.serviceLabel(), config.managementPort());
         MeterRegistry meterRegistry = actuator.getBean(MeterRegistry.class);
 
-        var zkClient = ZkClientFactory.create(zkConnectString);
-        ConsumerDiscovery discovery = new ConsumerDiscovery(zkClient, basePath, SERVICE_NAME);
+        var zkClient = ZkClientFactory.create(config.zkConnectString());
+        ConsumerDiscovery discovery = new ConsumerDiscovery(zkClient, config.zkBasePath(), SERVICE_NAME);
         discovery.start();
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            discovery.close();
-            zkClient.close();
-            actuator.close();
+            log.info("Shutdown requested. Stop polling and wait up to {} seconds", config.shutdownTimeoutSeconds());
+            running.set(false);
+            try {
+                TimeUnit.SECONDS.sleep(Math.min(1, config.shutdownTimeoutSeconds()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                discovery.close();
+                zkClient.close();
+                actuator.close();
+                log.info("Shutdown completed");
+            }
         }));
 
-        log.info("Starting {} version {}", serviceLabel, VersionInfo.version());
+        log.info("Starting {} version {}", config.serviceLabel(), VersionInfo.version());
         log.info("{} started. ZooKeeper={}, metrics=http://localhost:{}/actuator/prometheus",
-                serviceLabel,
-                zkConnectString,
-                actuatorPort);
-        System.out.println("rate-printer started. ZooKeeper: " + zkConnectString
-                + ", metrics http://localhost:" + actuatorPort + "/actuator/prometheus");
-        CurrencyRateClient rateClient = new CurrencyRateClient(serviceLabel, meterRegistry);
+                config.serviceLabel(),
+                config.zkConnectString(),
+                config.managementPort());
+        System.out.println("rate-printer started. ZooKeeper: " + config.zkConnectString()
+                + ", metrics http://localhost:" + config.managementPort() + "/actuator/prometheus");
+        CurrencyRateClient rateClient = new CurrencyRateClient(config.serviceLabel(), meterRegistry);
 
-        while (true) {
+        while (running.get()) {
             try {
                 List<ServiceInstance> instances = discovery.snapshot();
                 ServiceInstance instance = discovery.pick();
@@ -63,7 +72,7 @@ public final class RatePrinterApplication {
                         + e.getMessage());
             }
 
-            Thread.sleep(5000);
+            TimeUnit.SECONDS.sleep(config.pollIntervalSeconds());
         }
     }
 }
